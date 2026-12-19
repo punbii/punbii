@@ -1,16 +1,14 @@
 -- punbii.lua
 -- punbii — Blox Fruits hub. One file. Lua 5.1, executor.
--- LUXXID bench build. re-derive per game build: every game-specific key lives in CONFIG at the top.
--- re-derive per build, block is at the top.
+-- re-derive per build: block is at the top.
 
 -- ============================================================
--- CONFIG  (re-derive per Blox Fruits update; block is at the top)
+-- CONFIG  (re-derive per build; block is at the top)
 -- ============================================================
 local CONFIG = {
     NAME     = "punbii",
-    PLACE_ID = 2753915549,  -- FILL: confirm game.PlaceId on your join
+    PLACE_ID = 0,  -- 0 = tự đọc game.PlaceId; đặt số cứng nếu muốn chặn place
 
-    -- remote/invoke keys measured from the mail
     REMOTES = {
         comm_f         = "CommF_",
         server_browser = "__ServerBrowser",
@@ -21,7 +19,6 @@ local CONFIG = {
         submarine      = "RF/SubmarineTransportation",
     },
 
-    -- services and top-level paths
     PATHS = {
         enemies      = "Enemies",
         sea_beasts   = "SeaBeasts",
@@ -29,16 +26,8 @@ local CONFIG = {
         map          = "Map",
         world_origin = "_WorldOrigin",
         characters   = "Characters",
-        remotes      = "ReplicatedStorage.Remotes",
-        modules      = "ReplicatedStorage.Modules",
-        quests       = "ReplicatedStorage.Quests",
-        guide_module = "ReplicatedStorage.GuideModule",
-        item_config  = "ReplicatedStorage.ItemConfig",
-        danger_dist  = "ReplicatedStorage.DangerDistance",
-        player_gui   = "PlayerGui.Main",
     },
 
-    -- loop tuning, bounded
     FARM = {
         TICK           = 0.1,
         MAX_TARGETS    = 64,
@@ -55,7 +44,6 @@ local CONFIG = {
         PAGE_WAIT    = 0.2,
     },
 
-    -- combat defaults (tunable at runtime via the menu)
     COMBAT = {
         FAST_ATTACK       = true,
         FAST_ATTACK_DELAY = 0.3,
@@ -69,7 +57,7 @@ local CONFIG = {
         MASTERY_FARM      = false,
         HEALTH_MOB_PCT    = 50,
         AUTO_HAKI         = true,
-        AUTO_WEAPON       = "Melee",  -- "Melee" | "Sword" | "Gun" | "Blox Fruit"
+        AUTO_WEAPON       = "Melee",
     },
 
     TRAVEL = {
@@ -82,7 +70,7 @@ local CONFIG = {
     },
 
     QUEST = {
-        FARM_MODE  = "Double Quest", -- "Single Quest" | "Double Quest" | "Triple Quest"
+        FARM_MODE  = "Double Quest",
         AUTO_QUEST = true,
     },
 
@@ -93,7 +81,6 @@ local CONFIG = {
     ESP = {
         FRUIT_COLOR = Color3.fromRGB(255, 200, 0),
         ENEMY_COLOR = Color3.fromRGB(255, 80, 80),
-        CHEST_COLOR = Color3.fromRGB(80, 200, 255),
         ENABLED     = true,
     },
 
@@ -122,8 +109,6 @@ local Replicated  = cloneref_(game:GetService("ReplicatedStorage"))
 local Workspace   = cloneref_(game:GetService("Workspace"))
 local RunService  = cloneref_(game:GetService("RunService"))
 local Collection  = cloneref_(game:GetService("CollectionService"))
-local Lighting    = cloneref_(game:GetService("Lighting"))
-local Http        = cloneref_(game:GetService("HttpService"))
 local Teleport    = cloneref_(game:GetService("TeleportService"))
 local GuiService  = cloneref_(game:GetService("GuiService"))
 local LocalPlayer = Players.LocalPlayer
@@ -133,73 +118,129 @@ local function wait_s(s)
     local t0 = now()
     while now() - t0 < s do RunService.Heartbeat:Wait() end
 end
-local function wait_child(parent, name, timeout)
-    timeout = timeout or 10
-    local t0 = now()
-    while now() - t0 < timeout do
-        local c = parent:FindFirstChild(name, true)
-        if c then return c end
-        RunService.Heartbeat:Wait()
-    end
-    return nil
-end
 local function dist(a, b) return (a - b).Magnitude end
+local function safe_call(fn, ...)
+    local args = { ... }
+    local n = select("#", ...)
+    local ok, res = pcall(function()
+        return fn(unpack(args, 1, n))
+    end)
+    if not ok then return nil end
+    return res
+end
 
 -- ============================================================
--- CORE HANDLES
+-- CORE HANDLES (tự dò, không chờ cứng)
 -- ============================================================
-local Data      = LocalPlayer:WaitForChild("Data", 10)
-local Level     = Data and Data:WaitForChild("Level", 10)
-local Beli      = Data and Data:WaitForChild("Beli", 10)
-local Fragments = Data and Data:WaitForChild("Fragments", 10)
+local Data      = LocalPlayer:FindFirstChild("Data") or LocalPlayer:WaitForChild("Data", 10)
+local Level     = Data and (Data:FindFirstChild("Level") or Data:WaitForChild("Level", 10))
+local Beli      = Data and (Data:FindFirstChild("Beli") or Data:WaitForChild("Beli", 10))
+local Fragments = Data and (Data:FindFirstChild("Fragments") or Data:WaitForChild("Fragments", 10))
+
 local Character, Humanoid, HRP
 local function bind_char(c)
     if not c then return end
     Character = c
-    Humanoid  = c:WaitForChild("Humanoid", 10)
-    HRP       = c:WaitForChild("HumanoidRootPart", 10)
+    Humanoid  = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 10)
+    HRP       = c:FindFirstChild("HumanoidRootPart") or c:WaitForChild("HumanoidRootPart", 10)
 end
 bind_char(LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait())
 LocalPlayer.CharacterAdded:Connect(bind_char)
 
-local Enemies      = Workspace:WaitForChild(CONFIG.PATHS.enemies, 10)
-local SeaBeasts    = Workspace:WaitForChild(CONFIG.PATHS.sea_beasts, 10)
-local Boats        = Workspace:WaitForChild(CONFIG.PATHS.boats, 10)
-local WorldOrigin  = Workspace:WaitForChild(CONFIG.PATHS.world_origin, 10)
-local Characters   = Workspace:WaitForChild(CONFIG.PATHS.characters, 10)
-local Remotes      = Replicated:WaitForChild("Remotes", 10)
-local CommF        = Remotes and Remotes:WaitForChild(CONFIG.REMOTES.comm_f, 10)
-local Modules      = Replicated:WaitForChild("Modules", 10)
-local Net          = Modules and Modules:WaitForChild("Net", 10)
-local ServerBrowser= Replicated:WaitForChild(CONFIG.REMOTES.server_browser, 10)
-local RegisterAtk  = Net and Net:WaitForChild(CONFIG.REMOTES.register_atk, 10)
-local ShootGunEvt  = Net and Net:FindFirstChild(CONFIG.REMOTES.shoot_gun)
-local Validator2   = Remotes and Remotes:WaitForChild(CONFIG.REMOTES.validator2, 10)
-local RegisterHit  = Net and pcall(function() return Net:RemoteEvent("RegisterHit", true) end)
-if type(RegisterHit) ~= "userdata" and type(RegisterHit) ~= "table" then RegisterHit = nil end
+local function first_child(parent, names)
+    if not parent then return nil end
+    for _, n in ipairs(names) do
+        local c = parent:FindFirstChild(n)
+        if c then return c end
+    end
+    return nil
+end
 
-local GuideModule = pcall(function() return require(Replicated:WaitForChild("GuideModule", 5)) end)
-if type(GuideModule) ~= "table" then GuideModule = nil end
-local ItemConfig  = pcall(function() return require(Replicated:WaitForChild("ItemConfig", 5)) end)
-if type(ItemConfig) ~= "table" then ItemConfig = nil end
-local CombatUtil  = pcall(function() return require(Modules:WaitForChild("CombatUtil", 5)) end)
-if type(CombatUtil) ~= "table" then CombatUtil = nil end
-local CombatController = pcall(function() return require(Replicated.Controllers:WaitForChild("CombatController", 5)) end)
-if type(CombatController) ~= "table" then CombatController = nil end
+local Enemies     = first_child(Workspace, { "Enemies" })
+local SeaBeasts   = first_child(Workspace, { "SeaBeasts" })
+local Boats       = first_child(Workspace, { "Boats" })
+local WorldOrigin = first_child(Workspace, { "_WorldOrigin" })
+local Characters  = first_child(Workspace, { "Characters" })
+local Remotes     = first_child(Replicated, { "Remotes" })
+local CommF       = Remotes and first_child(Remotes, { CONFIG.REMOTES.comm_f })
+local Modules     = first_child(Replicated, { "Modules" })
+local Net         = Modules and first_child(Modules, { "Net" })
+local ServerBrowser = first_child(Replicated, { CONFIG.REMOTES.server_browser })
+local RegisterAtk = Net and first_child(Net, { CONFIG.REMOTES.register_atk })
+local ShootGunEvt = Net and first_child(Net, { CONFIG.REMOTES.shoot_gun })
+local Validator2  = Remotes and first_child(Remotes, { CONFIG.REMOTES.validator2 })
+local RegisterHit = nil
+if Net and Net.FindFirstChild then
+    local rf = Net:FindFirstChild("RE/RegisterHit")
+    if rf then RegisterHit = rf end
+end
 
-local function fire_comm(...)
+local GuideModule = nil
+do
+    local ok, m = pcall(function()
+        local gm = first_child(Replicated, { "GuideModule" })
+        if gm then return require(gm) end
+    end)
+    if ok and type(m) == "table" then GuideModule = m end
+end
+
+local ItemConfig = nil
+do
+    local ok, m = pcall(function()
+        local ic = first_child(Replicated, { "ItemConfig" })
+        if ic then return require(ic) end
+    end)
+    if ok and type(m) == "table" then ItemConfig = m end
+end
+
+local CombatUtil = nil
+do
+    local ok, m = pcall(function()
+        local cu = Modules and first_child(Modules, { "CombatUtil" })
+        if cu then return require(cu) end
+    end)
+    if ok and type(m) == "table" then CombatUtil = m end
+end
+
+local CombatController = nil
+do
+    local ok, m = pcall(function()
+        local ctrls = first_child(Replicated, { "Controllers" })
+        local cc = ctrls and first_child(ctrls, { "CombatController" })
+        if cc then return require(cc) end
+    end)
+    if ok and type(m) == "table" then CombatController = m end
+end
+
+-- helper không dùng ... để tránh lỗi vararg
+local function fire_comm(a, b, c, d)
     if not CommF then return nil end
-    local ok, res = pcall(function() return CommF:InvokeServer(...) end)
+    local args = { a, b, c, d }
+    local ok, res = pcall(function()
+        return CommF:InvokeServer(unpack(args, 1, 4))
+    end)
     if not ok then return nil end
     return res
 end
-local function inv_net(name, ...)
+
+local function inv_net(name, a, b, c)
     if not Net then return nil end
     local rf = Net:FindFirstChild(name)
     if not rf or not rf.InvokeServer then return nil end
-    local ok, res = pcall(function() return rf:InvokeServer(...) end)
+    local args = { a, b, c }
+    local ok, res = pcall(function()
+        return rf:InvokeServer(unpack(args, 1, 3))
+    end)
     if not ok then return nil end
     return res
+end
+
+local function fire_remote(remote, a, b, c)
+    if not remote or not remote.FireServer then return end
+    local args = { a, b, c }
+    pcall(function()
+        remote:FireServer(unpack(args, 1, 3))
+    end)
 end
 
 -- ============================================================
@@ -211,12 +252,16 @@ if CombatUtil and CombatUtil.CanAttack and hookfunction then
     end)
 end
 
-local ValidatorToken
+local ValidatorToken = nil
 do
     local upv
-    pcall(function() upv = getupvalue(CombatController.Attack, 9) end)
+    if CombatController and CombatController.Attack then
+        pcall(function() upv = getupvalue(CombatController.Attack, 9) end)
+    end
     ValidatorToken = function()
-        if not upv then pcall(function() upv = getupvalue(CombatController.Attack, 9) end) end
+        if not upv and CombatController and CombatController.Attack then
+            pcall(function() upv = getupvalue(CombatController.Attack, 9) end)
+        end
         if not upv then return 0, 0 end
         local a = getupvalue(upv, 15)
         local b = getupvalue(upv, 13)
@@ -265,7 +310,8 @@ do
         if model:IsA("Model") and (model:GetAttribute("Dead") == true or model:GetAttribute("Sunk") == true) then return false end
         local hum = model:FindFirstChildOfClass("Humanoid")
         if hum and hum.Health > 0 then return true end
-        if model:FindFirstChild("Health") and model.Health.Value > 0 then return true end
+        local health = model:FindFirstChild("Health")
+        if health and health:IsA("ValueBase") and health.Value > 0 then return true end
         return false
     end
 
@@ -342,15 +388,14 @@ do
         tool:SetAttribute("LocalTotalShots", (tool:GetAttribute("LocalTotalShots") or 0) + 1)
         local style = state.ShootStyles[tool.Name] or (tool:FindFirstChild("RemoteEvent") and "TAP" or "Normal")
         local per = state.ShootsPerTarget[tool.Name] or 1
-        pcall(function()
-            local tok, seq = ValidatorToken and ValidatorToken() or 0, 0
-            if Validator2 then Validator2:FireServer(tok, seq) end
-            if tool:FindFirstChild("RemoteEvent") and style == "TAP" then
-                tool.RemoteEvent:FireServer("TAP", target_pos)
-            elseif ShootGunEvt then
-                for _ = 1, per do ShootGunEvt:FireServer(target_pos, { HRP }) end
-            end
-        end)
+        local tok, seq = 0, 0
+        if ValidatorToken then tok, seq = ValidatorToken() end
+        if Validator2 then fire_remote(Validator2, tok, seq) end
+        if tool:FindFirstChild("RemoteEvent") and style == "TAP" then
+            fire_remote(tool.RemoteEvent, "TAP", target_pos)
+        elseif ShootGunEvt then
+            for _ = 1, per do fire_remote(ShootGunEvt, target_pos, { HRP }) end
+        end
     end
 
     local function one_click_attack(range)
@@ -369,33 +414,28 @@ do
         local tip = tool.ToolTip
         if tip == "Gun" then shoot(hits[1].pos); return true end
         if tip == "Blox Fruit" then
+            local lcr = tool:FindFirstChild("LeftClickRemote")
             if not (state.NormalFruits[tool.Name] or state.RemoteFruits[tool.Name]) then
-                if tool:FindFirstChild("LeftClickRemote") then
-                    pcall(function() tool.LeftClickRemote:FireServer(Vector3.new(0.01,-500,0.01), 1, true) end)
-                end
+                if lcr then fire_remote(lcr, Vector3.new(0.01,-500,0.01), 1, true) end
             else
                 local now_t = tick()
                 if now_t - state.ComboTime > 0.65 then state.LastCombo = 0 end
                 state.LastCombo = (state.LastCombo >= 5) and 1 or (state.LastCombo + 1)
                 state.ComboTime = now_t
-                if tool:FindFirstChild("LeftClickRemote") then
+                if lcr and HRP then
                     for _, h in ipairs(hits) do
-                        pcall(function()
-                            tool.LeftClickRemote:FireServer((h.pos - HRP.Position).Unit, state.LastCombo)
-                        end)
+                        fire_remote(lcr, (h.pos - HRP.Position).Unit, state.LastCombo)
                     end
                 end
             end
             return true
         end
-        if RegisterAtk then RegisterAtk:FireServer(CONFIG.COMBAT.FAST_ATTACK_DELAY) end
+        if RegisterAtk then fire_remote(RegisterAtk, CONFIG.COMBAT.FAST_ATTACK_DELAY) end
         if RegisterHit and HRP then
             local payload = {}
             for _, h in ipairs(hits) do payload[#payload+1] = h.model end
-            pcall(function()
-                RegisterHit:FireServer(HRP, payload, nil, nil,
-                    tostring(LocalPlayer.UserId):sub(2,4) .. tostring(coroutine.running()):sub(11,15))
-            end)
+            fire_remote(RegisterHit, HRP, payload, nil, nil,
+                tostring(LocalPlayer.UserId):sub(2,4) .. tostring(coroutine.running()):sub(11,15))
         end
         return true
     end
@@ -451,9 +491,11 @@ do
                 if p and hum and hum.Health > 0 and dist(p.Position, anchor_pos.Position) <= r
                    and dist(p.Position, root.Position) <= r then
                     local near = false
-                    for _, ch in ipairs(Characters:GetChildren()) do
-                        local chp = ch:FindFirstChild("HumanoidRootPart")
-                        if chp and dist(p.Position, chp.Position) <= 55 then near = true; break end
+                    if Characters then
+                        for _, ch in ipairs(Characters:GetChildren()) do
+                            local chp = ch:FindFirstChild("HumanoidRootPart")
+                            if chp and dist(p.Position, chp.Position) <= 55 then near = true; break end
+                        end
                     end
                     if not near then e:AddTag(TAG); count = count + 1 end
                 end
@@ -594,7 +636,7 @@ do
     local function request_entrance(pos)
         if not HRP then return end
         if dist(HRP.Position, pos) > 300 then
-            pcall(function() fire_comm("requestEntrance", pos) end)
+            fire_comm("requestEntrance", pos)
             wait_s(0.1); ensure_velocity()
             if HRP then HRP.CFrame = HRP.CFrame + Vector3.new(0, 20, 0) end
             wait_s(0.5)
@@ -615,48 +657,17 @@ do
         if opts.use_velocity then ensure_velocity() end
     end
 
-    local function to_boat(pos)
-        local selected
-        for _, b in ipairs(Boats:GetChildren()) do
-            local owner = b:FindFirstChild("Owner")
-            if owner and tostring(owner.Value) == LocalPlayer.Name then selected = b; break end
-        end
-        local seat = selected and selected:FindFirstChild("VehicleSeat")
-        if not seat or not Humanoid or not Humanoid.Sit then return end
-        local cframe = typeof(pos) == "Vector3" and CFrame.new(pos) or pos
-        local y = CONFIG.TRAVEL.BOAT_POS_Y
-        local target = CFrame.new(cframe.X, y, cframe.Z)
-        local start = CFrame.new(seat.CFrame.X, y, seat.CFrame.Z)
-        local total = dist(target.Position, start.Position)
-        if total <= 25 then return end
-        local bv = Instance.new("BodyVelocity")
-        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9); bv.Velocity = Vector3.zero; bv.P = 1e9; bv.Parent = seat
-        task.spawn(function()
-            local t0 = now(); local acc = 0
-            local speed = CONFIG.TRAVEL.BOAT_SPEED
-            while Humanoid.Health > 0 and Humanoid.Sit do
-                local t = now(); local dt = t - t0; t0 = t
-                acc = acc + speed * dt
-                local alpha = math.clamp(acc / total, 0, 1)
-                local cur = start:Lerp(target, alpha)
-                bv.Velocity = dist(cur.Position, seat.CFrame.Position) > 0.1
-                    and (cur.Position - seat.CFrame.Position).Unit * speed or Vector3.zero
-                seat.CFrame = cur
-                if alpha >= 1 or dist(target.Position, seat.CFrame.Position) <= 25 then
-                    seat.CFrame = target; break
-                end
-                RunService.Heartbeat:Wait()
-            end
-            bv.Velocity = Vector3.zero; bv:Destroy()
-        end)
-    end
-
-    Travel = { ToPos = to_pos, ToBoat = to_boat, Stop = stop_tween, SeaSpawns = SEA_SPAWNS,
-               Sea = SeaFlag, RequestEntrance = request_entrance }
+    Travel = {
+        ToPos = to_pos,
+        Stop = stop_tween,
+        SeaSpawns = SEA_SPAWNS,
+        Sea = SeaFlag,
+        RequestEntrance = request_entrance,
+    }
 end
 
 -- ============================================================
--- QUEST SYSTEM (TopiQuest shape)
+-- QUEST SYSTEM
 -- ============================================================
 local Quest
 do
@@ -666,7 +677,10 @@ do
 
     local function get_quests_module()
         if QuestsModule then return QuestsModule end
-        local ok, m = pcall(function() return require(Replicated:WaitForChild("Quests", 5)) end)
+        local ok, m = pcall(function()
+            local q = first_child(Replicated, { "Quests" })
+            if q then return require(q) end
+        end)
         if ok and type(m) == "table" then QuestsModule = m end
         return QuestsModule
     end
@@ -783,27 +797,6 @@ do
         return nil
     end
 
-    local function verify(arg)
-        if not arg or not has_active() then return false end
-        local list = type(arg) == "table" and arg or { arg }
-        local mob = active_mob()
-        local text = (quest_text() .. " " .. tostring(quest_title() or "")):lower():gsub("%-", "")
-        for _, v in ipairs(list) do
-            if type(v) == "string" and v ~= "" then
-                local s = v:lower()
-                if mob then
-                    local m = mob:lower()
-                    if m == s or m:find(s, 1, true) or s:find(m, 1, true) then return true end
-                end
-                local s2 = s:gsub("%-", "")
-                if text:find(s2, 1, true) then return true end
-                local s3 = s2:gsub("man$", "m"):gsub("ies$", "y"):gsub("s$", "")
-                if #s3 >= 4 and text:find(s3, 1, true) then return true end
-            end
-        end
-        return false
-    end
-
     local function live_best(lvl)
         local Q = get_quests_module()
         local npcList = GuideModule and GuideModule.Data and GuideModule.Data.NPCList
@@ -903,11 +896,11 @@ do
 
     local function start_quest(qname, qid, npc_cframe)
         if CONFIG.__bypass then
-            pcall(function() fire_comm("StartQuest", qname, qid) end)
+            fire_comm("StartQuest", qname, qid)
             wait_s(0.3); return
         end
         if npc_cframe and HRP and dist(HRP.Position, npc_cframe.Position) <= 25 then
-            pcall(function() fire_comm("StartQuest", qname, qid) end)
+            fire_comm("StartQuest", qname, qid)
             wait_s(0.5)
         elseif npc_cframe then
             Travel.ToPos(npc_cframe)
@@ -915,8 +908,8 @@ do
     end
 
     Quest = {
-        HasActive = has_active, ActiveMob = active_mob, Verify = verify,
-        Check = check_quest, Start = start_quest, NPCPos = npc_pos, LiveBest = live_best,
+        HasActive = has_active, ActiveMob = active_mob,
+        Check = check_quest, Start = start_quest, NPCPos = npc_pos,
         MarkTaken = function(qName, qId) last_taken = { QuestName = qName, Id = qId } end,
     }
 end
@@ -937,16 +930,16 @@ do
 
     local function get_fruits()
         local normal, mirage = {}, {}
-        local ok, res = pcall(function() return fire_comm("GetFruits") end)
-        if ok and type(res) == "table" then
+        local res = fire_comm("GetFruits")
+        if type(res) == "table" then
             for _, f in next, res, nil do
                 if type(f) == "table" and (f.OnSale == true or f.InStock == true) then
                     normal[#normal+1] = { name = f.Name or "?", price = math.floor(tonumber(f.Price) or 0) }
                 end
             end
         end
-        local ok2, res2 = pcall(function() return fire_comm("GetFruits", true) end)
-        if ok2 and type(res2) == "table" then
+        local res2 = fire_comm("GetFruits", true)
+        if type(res2) == "table" then
             for _, f in next, res2, nil do
                 if type(f) == "table" and (f.OnSale == true or f.InStock == true) then
                     mirage[#mirage+1] = { name = f.Name or "?", price = math.floor(tonumber(f.Price) or 0) }
@@ -971,7 +964,8 @@ do
     end
 
     local function item_name_of(item_id)
-        local ok, m = pcall(function() return ItemConfig and ItemConfig.match(item_id) end)
+        if not ItemConfig or not ItemConfig.match then return nil end
+        local ok, m = pcall(function() return ItemConfig.match(item_id) end)
         if ok and m and m.isOk and m:isOk() then
             local u = m:unwrap()
             if u and u.Index and u.Index.DebugLabel then
@@ -1059,24 +1053,26 @@ do
             if cancel then hopping = false; return end
 
             local chosen = nil
-            for page = 1, CONFIG.HOP.PAGE_SCAN do
-                if cancel then break end
-                local ok, res = pcall(function() return ServerBrowser:InvokeServer(page) end)
-                if ok and type(res) == "table" then
-                    for jobId, info in pairs(res) do
-                        if type(info) == "table" and info.Count and info.Count < CONFIG.HOP.MAX_PLAYERS
-                           and jobId ~= game.JobId then chosen = jobId; break end
+            if ServerBrowser then
+                for page = 1, CONFIG.HOP.PAGE_SCAN do
+                    if cancel then break end
+                    local ok, res = pcall(function() return ServerBrowser:InvokeServer(page) end)
+                    if ok and type(res) == "table" then
+                        for jobId, info in pairs(res) do
+                            if type(info) == "table" and info.Count and info.Count < CONFIG.HOP.MAX_PLAYERS
+                               and jobId ~= game.JobId then chosen = jobId; break end
+                        end
                     end
+                    if chosen then break end
+                    wait_s(CONFIG.HOP.PAGE_WAIT)
                 end
-                if chosen then break end
-                wait_s(CONFIG.HOP.PAGE_WAIT)
             end
 
             if chosen and not cancel then
                 pcall(function() ServerBrowser:InvokeServer("teleport", chosen) end)
             else
                 wait_s(CONFIG.HOP.DELAY)
-                pcall(function() Teleport:Teleport(CONFIG.PLACE_ID, LocalPlayer) end)
+                pcall(function() Teleport:Teleport(game.PlaceId, LocalPlayer) end)
             end
             hopping = false
         end)
@@ -1196,7 +1192,7 @@ do
     end
 
     local function install()
-        if not getrawmetatable or not setreadonly then return end
+        if not getrawmetatable or not setreadonly or not newcclosure then return end
         local mt = getrawmetatable(game)
         if not mt or not mt.__namecall then return end
         local old = mt.__namecall
@@ -1238,9 +1234,9 @@ local function master_tick()
 
     if CONFIG.COMBAT.AUTO_HAKI and Character and Beli then
         if not Character:HasTag("Buso") and Beli.Value >= 25000 then
-            pcall(function() fire_comm("BuyHaki", "Buso") end)
+            fire_comm("BuyHaki", "Buso")
         elseif Character:HasTag("Buso") and not Character:FindFirstChild("HasBuso") then
-            pcall(function() fire_comm("Buso") end)
+            fire_comm("Buso")
         end
     end
 
@@ -1291,7 +1287,7 @@ local function loop()
 end
 
 -- ============================================================
--- MINIMAL MENU (executor-agnostic console; wire to your UI lib)
+-- MENU
 -- ============================================================
 local Menu
 do
@@ -1311,9 +1307,6 @@ do
     Menu = { Toggle = toggle, List = list }
 end
 
--- ============================================================
--- SHUTDOWN & PUBLIC TABLE
--- ============================================================
 local function shutdown()
     MASTER.running = false
     Travel.Stop()
@@ -1336,3 +1329,4 @@ _G.punbii = {
 }
 
 loop()
+warn("[punbii] started")
