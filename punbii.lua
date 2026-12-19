@@ -3,11 +3,11 @@
 -- re-derive per build: block is at the top.
 
 -- ============================================================
--- CONFIG  (re-derive per build; block is at the top)
+-- CONFIG
 -- ============================================================
 local CONFIG = {
     NAME     = "punbii",
-    PLACE_ID = 0,  -- 0 = tự đọc game.PlaceId; đặt số cứng nếu muốn chặn place
+    PLACE_ID = 0,
 
     REMOTES = {
         comm_f         = "CommF_",
@@ -17,15 +17,6 @@ local CONFIG = {
         shoot_gun      = "RE/ShootGunEvent",
         validator2     = "Validator2",
         submarine      = "RF/SubmarineTransportation",
-    },
-
-    PATHS = {
-        enemies      = "Enemies",
-        sea_beasts   = "SeaBeasts",
-        boats        = "Boats",
-        map          = "Map",
-        world_origin = "_WorldOrigin",
-        characters   = "Characters",
     },
 
     FARM = {
@@ -47,31 +38,26 @@ local CONFIG = {
     COMBAT = {
         FAST_ATTACK       = true,
         FAST_ATTACK_DELAY = 0.3,
-        DOUBLE_ATTACK     = false,
         ATTACK_MOBS       = true,
         ATTACK_PLAYERS    = false,
         ATTACK_SEABEASTS  = true,
         ATTACK_BOATS      = false,
         BRING_MONSTER     = true,
         BRING_RADIUS      = 250,
-        MASTERY_FARM      = false,
-        HEALTH_MOB_PCT    = 50,
         AUTO_HAKI         = true,
         AUTO_WEAPON       = "Melee",
     },
 
     TRAVEL = {
         TWEEN_SPEED      = 250,
-        POS_Y            = 15,
         BOAT_SPEED       = 250,
         BOAT_POS_Y       = 31,
-        BYPASS_TP        = true,
         FORCE_ANCHORED_Y = true,
     },
 
     QUEST = {
         FARM_MODE  = "Double Quest",
-        AUTO_QUEST = true,
+        AUTO_QUEST = false,
     },
 
     FRUIT = {
@@ -84,15 +70,16 @@ local CONFIG = {
         ENABLED     = true,
     },
 
+    -- mặc định vào không tự bay
     ENABLED = {
-        auto_farm      = true,
-        auto_quest     = true,
-        auto_chest     = true,
+        auto_farm      = false,
+        auto_quest     = false,
+        auto_chest     = false,
         fruit_finder   = true,
-        fruit_teleport = true,
-        fast_attack    = true,
-        bring_monster  = true,
-        auto_haki      = true,
+        fruit_teleport = false,
+        fast_attack    = false,
+        bring_monster  = false,
+        auto_haki      = false,
         server_hop     = false,
         auto_sell      = false,
         esp            = true,
@@ -111,6 +98,7 @@ local RunService  = cloneref_(game:GetService("RunService"))
 local Collection  = cloneref_(game:GetService("CollectionService"))
 local Teleport    = cloneref_(game:GetService("TeleportService"))
 local GuiService  = cloneref_(game:GetService("GuiService"))
+local UIS         = cloneref_(game:GetService("UserInputService"))
 local LocalPlayer = Players.LocalPlayer
 
 local function now() return tick() end
@@ -119,24 +107,13 @@ local function wait_s(s)
     while now() - t0 < s do RunService.Heartbeat:Wait() end
 end
 local function dist(a, b) return (a - b).Magnitude end
-local function safe_call(fn, ...)
-    local args = { ... }
-    local n = select("#", ...)
-    local ok, res = pcall(function()
-        return fn(unpack(args, 1, n))
-    end)
-    if not ok then return nil end
-    return res
-end
 
 -- ============================================================
--- CORE HANDLES (tự dò, không chờ cứng)
+-- CORE
 -- ============================================================
 local Data      = LocalPlayer:FindFirstChild("Data") or LocalPlayer:WaitForChild("Data", 10)
 local Level     = Data and (Data:FindFirstChild("Level") or Data:WaitForChild("Level", 10))
 local Beli      = Data and (Data:FindFirstChild("Beli") or Data:WaitForChild("Beli", 10))
-local Fragments = Data and (Data:FindFirstChild("Fragments") or Data:WaitForChild("Fragments", 10))
-
 local Character, Humanoid, HRP
 local function bind_char(c)
     if not c then return end
@@ -159,7 +136,6 @@ end
 local Enemies     = first_child(Workspace, { "Enemies" })
 local SeaBeasts   = first_child(Workspace, { "SeaBeasts" })
 local Boats       = first_child(Workspace, { "Boats" })
-local WorldOrigin = first_child(Workspace, { "_WorldOrigin" })
 local Characters  = first_child(Workspace, { "Characters" })
 local Remotes     = first_child(Replicated, { "Remotes" })
 local CommF       = Remotes and first_child(Remotes, { CONFIG.REMOTES.comm_f })
@@ -171,8 +147,7 @@ local ShootGunEvt = Net and first_child(Net, { CONFIG.REMOTES.shoot_gun })
 local Validator2  = Remotes and first_child(Remotes, { CONFIG.REMOTES.validator2 })
 local RegisterHit = nil
 if Net and Net.FindFirstChild then
-    local rf = Net:FindFirstChild("RE/RegisterHit")
-    if rf then RegisterHit = rf end
+    RegisterHit = Net:FindFirstChild("RE/RegisterHit")
 end
 
 local GuideModule = nil
@@ -212,7 +187,6 @@ do
     if ok and type(m) == "table" then CombatController = m end
 end
 
--- helper không dùng ... để tránh lỗi vararg
 local function fire_comm(a, b, c, d)
     if not CommF then return nil end
     local args = { a, b, c, d }
@@ -235,16 +209,17 @@ local function inv_net(name, a, b, c)
     return res
 end
 
-local function fire_remote(remote, a, b, c)
+local function fire_remote(remote, a, b, c, d, e)
     if not remote or not remote.FireServer then return end
-    local args = { a, b, c }
+    local args = { a, b, c, d, e }
+    local n = select("#", a, b, c, d, e)
     pcall(function()
-        remote:FireServer(unpack(args, 1, 3))
+        remote:FireServer(unpack(args, 1, n))
     end)
 end
 
 -- ============================================================
--- COMBAT: CanAttack hook + validator token
+-- COMBAT
 -- ============================================================
 if CombatUtil and CombatUtil.CanAttack and hookfunction then
     pcall(function()
@@ -284,16 +259,12 @@ do
     end
 end
 
--- ============================================================
--- FAST ATTACK ENGINE
--- ============================================================
 local FastAttack
 do
     local state = {
-        LastCombo = 0, ComboTime = 0, MaxHits = 2, IgnoredTools = {},
-        OverheatData = { Dragonstorm = { MaxOverheat = 3, Cooldown = 0, TotalOverheat = 0, Distance = 500, Shooting = false } },
-        ShootsPerTarget = { ["Dual Flintlock"] = 2 },
+        LastCombo = 0, ComboTime = 0, MaxHits = 2,
         ShootStyles = { ["Skull Guitar"] = "TAP", Bazooka = "Position", Cannon = "Position", Dragonstorm = "Overheat" },
+        ShootsPerTarget = { ["Dual Flintlock"] = 2 },
         RemoteFruits = { ["Blade-Blade"] = true, ["Gas-Gas"] = true },
         NormalFruits = { ["Light-Light"] = true, ["Ice-Ice"] = true },
     }
@@ -307,12 +278,11 @@ do
 
     local function is_ready(model)
         if not model or not model.Parent or not model:IsDescendantOf(Workspace) then return false end
-        if model:IsA("Model") and (model:GetAttribute("Dead") == true or model:GetAttribute("Sunk") == true) then return false end
+        if model:GetAttribute("Dead") == true or model:GetAttribute("Sunk") == true then return false end
         local hum = model:FindFirstChildOfClass("Humanoid")
         if hum and hum.Health > 0 then return true end
-        local health = model:FindFirstChild("Health")
-        if health and health:IsA("ValueBase") and health.Value > 0 then return true end
-        return false
+        local h = model:FindFirstChild("Health")
+        return h and h:IsA("ValueBase") and h.Value > 0
     end
 
     local function hit_list(range)
@@ -320,10 +290,10 @@ do
         local root = HRP or (Character and Character:FindFirstChild("HumanoidRootPart"))
         if not root then return {} end
         local out, seen, cap = {}, 0, CONFIG.FARM.MAX_TARGETS
-        local function consider(model, pos)
+        local function consider(m, pos)
             if seen >= cap then return end
             local d = dist(root.Position, pos)
-            if d <= range then seen = seen + 1; out[#out+1] = { model = model, pos = pos, dist = d } end
+            if d <= range then seen = seen + 1; out[#out+1] = { model = m, pos = pos, dist = d } end
         end
         if Enemies then
             for _, e in ipairs(Enemies:GetChildren()) do
@@ -346,14 +316,6 @@ do
                 if is_ready(s) then
                     local p = s:FindFirstChildOfClass("MeshPart") or s.PrimaryPart
                     if p then consider(s, p.Position) end
-                end
-            end
-        end
-        if CONFIG.COMBAT.ATTACK_BOATS and Boats then
-            for _, b in ipairs(Boats:GetChildren()) do
-                if is_ready(b) then
-                    local p = b:FindFirstChildOfClass("MeshPart") or b.PrimaryPart
-                    if p then consider(b, p.Position) end
                 end
             end
         end
@@ -398,8 +360,8 @@ do
         end
     end
 
-    local function one_click_attack(range)
-        local hits = hit_list(range or 50)
+    local function attack(range)
+        local hits = hit_list(range or CONFIG.FARM.ATTACK_RANGE)
         if #hits == 0 then return false end
         local tool = Character and Character:FindFirstChildOfClass("Tool")
         if not tool and LocalPlayer.Backpack then
@@ -440,22 +402,16 @@ do
         return true
     end
 
-    FastAttack = { State = state, HitList = hit_list, Shoot = shoot, Attack = one_click_attack }
+    FastAttack = { State = state, HitList = hit_list, Shoot = shoot, Attack = attack }
 end
 
 -- ============================================================
--- BRING MONSTER
+-- BRING
 -- ============================================================
 local BringMonster
 do
     local BringCache, last_scan, last_rad = {}, 0, 0
     local TAG = "punbii_bring"
-
-    local function is_ready(model)
-        if not model or not model.Parent then return false end
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        return hum and hum.Health > 0
-    end
 
     local function scan(anchor)
         if not CONFIG.COMBAT.BRING_MONSTER or not Enemies then return end
@@ -484,20 +440,13 @@ do
         local count = 0
         for _, e in ipairs(Enemies:GetChildren()) do
             if count >= 4 then break end
-            if e ~= anchor and e.Name == anchor.Name and is_ready(e) and not e:HasTag(TAG)
+            if e ~= anchor and e.Name == anchor.Name and not e:HasTag(TAG)
                and not Players:GetPlayerFromCharacter(e) then
                 local p = e:FindFirstChild("HumanoidRootPart") or e.PrimaryPart
                 local hum = e:FindFirstChildOfClass("Humanoid")
                 if p and hum and hum.Health > 0 and dist(p.Position, anchor_pos.Position) <= r
                    and dist(p.Position, root.Position) <= r then
-                    local near = false
-                    if Characters then
-                        for _, ch in ipairs(Characters:GetChildren()) do
-                            local chp = ch:FindFirstChild("HumanoidRootPart")
-                            if chp and dist(p.Position, chp.Position) <= 55 then near = true; break end
-                        end
-                    end
-                    if not near then e:AddTag(TAG); count = count + 1 end
+                    e:AddTag(TAG); count = count + 1
                 end
             end
         end
@@ -555,7 +504,7 @@ do
 end
 
 -- ============================================================
--- TWEEN / TRAVEL
+-- TRAVEL
 -- ============================================================
 local Travel
 do
@@ -643,8 +592,7 @@ do
         end
     end
 
-    local function to_pos(pos, opts)
-        opts = opts or {}
+    local function to_pos(pos)
         if not HRP or not Humanoid then return end
         cancel = false
         local cframe = typeof(pos) == "CFrame" and pos or CFrame.new(pos)
@@ -654,20 +602,13 @@ do
             HRP.CFrame = CFrame.new(HRP.CFrame.X, cframe.Y, HRP.CFrame.Z)
         end
         tween_to(cframe)
-        if opts.use_velocity then ensure_velocity() end
     end
 
-    Travel = {
-        ToPos = to_pos,
-        Stop = stop_tween,
-        SeaSpawns = SEA_SPAWNS,
-        Sea = SeaFlag,
-        RequestEntrance = request_entrance,
-    }
+    Travel = { ToPos = to_pos, Stop = stop_tween, SeaSpawns = SEA_SPAWNS, Sea = SeaFlag }
 end
 
 -- ============================================================
--- QUEST SYSTEM
+-- QUEST
 -- ============================================================
 local Quest
 do
@@ -707,13 +648,6 @@ do
         return out
     end
 
-    local function hud_window(pg)
-        local ok, w = pcall(function() return pg.HUDRoot.Root.HUD.CoreSafeArea.QuestWindow end)
-        if not ok or not w then return nil end
-        local on = w:IsA("ScreenGui") and w.Enabled or w:IsA("GuiObject") and w.Visible or true
-        return on and w or nil
-    end
-
     local function quest_title()
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         if not pg then return nil end
@@ -734,25 +668,7 @@ do
                 if txt then return txt end
             end
         end
-        local hq = hud_window(pg)
-        if hq then return read_text(hq) end
         return nil
-    end
-
-    local function quest_text()
-        local pg = LocalPlayer:FindFirstChild("PlayerGui")
-        if not pg then return "" end
-        local parts = {}
-        local main = pg:FindFirstChild("Main") or pg:FindFirstChild("Main (minimal)")
-        local q = main and main:FindFirstChild("Quest")
-        if q and q.Visible then for _, t in ipairs(collect_text(q)) do parts[#parts+1] = t end end
-        local tr = pg:FindFirstChild("TrackedQuestFrame")
-        if tr and (tr:IsA("ScreenGui") and tr.Enabled or tr:IsA("GuiObject") and tr.Visible) then
-            for _, t in ipairs(collect_text(tr)) do parts[#parts+1] = t end
-        end
-        local hq = hud_window(pg)
-        if hq then for _, t in ipairs(collect_text(hq)) do parts[#parts+1] = t end end
-        return table.concat(parts, " | ")
     end
 
     local function has_active()
@@ -770,8 +686,8 @@ do
         if qd and type(qd.Task) == "table" then
             for mob in next, qd.Task do return tostring(mob) end
         end
-        local text = (quest_text() .. " " .. tostring(quest_title() or "")):lower()
-        if text:gsub("%s", "") ~= "" then
+        local text = (quest_title() or ""):lower()
+        if text ~= "" then
             local Q = get_quests_module()
             local best
             if Q then
@@ -789,10 +705,7 @@ do
                 end
             end
             if best then return best end
-            local title = quest_title()
-            if title then
-                return title:match("Defeat%s+%d+%s+(.-)%s+%(") or title:match("Defeat%s+(.-)%s+%(")
-            end
+            return text:match("Defeat%s+%d+%s+(.-)%s+%(") or text:match("Defeat%s+(.-)%s+%(")
         end
         return nil
     end
@@ -823,7 +736,7 @@ do
         end
         if not best then return nil end
         local mode = CONFIG.QUEST.FARM_MODE or "Double Quest"
-        local single = mode == "Single Quest" or mode == "1 Quest (Normal Only)" or mode == "1 Quest"
+        local single = mode == "Single Quest"
         if not single and last_taken and last_taken.QuestName == best.QuestName then
             local qdata = Q[bestNpc.InternalQuestName]
             local ids = {}
@@ -895,10 +808,6 @@ do
     end
 
     local function start_quest(qname, qid, npc_cframe)
-        if CONFIG.__bypass then
-            fire_comm("StartQuest", qname, qid)
-            wait_s(0.3); return
-        end
         if npc_cframe and HRP and dist(HRP.Position, npc_cframe.Position) <= 25 then
             fire_comm("StartQuest", qname, qid)
             wait_s(0.5)
@@ -915,7 +824,7 @@ do
 end
 
 -- ============================================================
--- FRUIT STOCK + INVENTORY
+-- STOCKS / INVENTORY
 -- ============================================================
 local Stocks
 do
@@ -946,102 +855,37 @@ do
                 end
             end
         end
-        local restock  = type(res) == "table" and res.RestockIn or (14400 - os.time() % 14400)
-        local restock2 = type(res2) == "table" and res2.RestockIn or (7200 - os.time() % 7200)
-        return { normal = normal, mirage = mirage, restock = restock, restock2 = restock2 }
+        return { normal = normal, mirage = mirage,
+                 restock = type(res) == "table" and res.RestockIn or 0,
+                 restock2 = type(res2) == "table" and res2.RestockIn or 0 }
     end
 
-    local function fruit_stock_text()
+    local function text()
         local s = get_fruits()
         local function line(l) return ("  %s — $%d"):format(l.name, l.price) end
         local out = { "Normal Dealer (" .. fmt_time(s.restock) .. ")" }
-        if #s.normal == 0 then out[#out+1] = "  No fruits in stock"
+        if #s.normal == 0 then out[#out+1] = "  No fruits"
         else for _, l in ipairs(s.normal) do out[#out+1] = line(l) end end
         out[#out+1] = "Mirage Dealer (" .. fmt_time(s.restock2) .. ")"
-        if #s.mirage == 0 then out[#out+1] = "  No fruits in stock"
+        if #s.mirage == 0 then out[#out+1] = "  No fruits"
         else for _, l in ipairs(s.mirage) do out[#out+1] = line(l) end end
         return table.concat(out, "\n")
     end
 
-    local function item_name_of(item_id)
-        if not ItemConfig or not ItemConfig.match then return nil end
-        local ok, m = pcall(function() return ItemConfig.match(item_id) end)
-        if ok and m and m.isOk and m:isOk() then
-            local u = m:unwrap()
-            if u and u.Index and u.Index.DebugLabel then
-                local raw = tostring(u.Index.DebugLabel)
-                return raw:match("^(.-)%s*%[") or raw
-            end
-        end
-        return nil
-    end
-
-    local function get_inventory()
-        local res = inv_net("GetAllItemValues")
-        if type(res) ~= "table" then return {} end
-        local items = {}
-        for _, v in next, res, nil do
-            local key = tostring(v.ItemId) .. "_" .. tostring(v.NetworkedUID)
-            items[key] = items[key] or { ItemId = v.ItemId, UID = v.NetworkedUID, Attr = {} }
-            if v.Value ~= nil then items[key].Attr[v.Key] = v.Value end
-        end
-        local out = {}
-        for _, it in pairs(items) do
-            local name = item_name_of(it.ItemId)
-            if name and it.Attr.IsOwned == true then
-                out[#out+1] = {
-                    Name = name, ItemId = it.ItemId, UID = it.UID,
-                    Quantity = it.Attr.Quantity, Mastery = it.Attr.Mastery,
-                    IsEquipped = it.Attr.IsEquipped, Attributes = it.Attr,
-                }
-            end
-        end
-        return out
-    end
-
-    local function lookup(label)
-        local inv = get_inventory()
-        for _, it in ipairs(inv) do
-            if string.lower(it.Name) == string.lower(label or "") then return it end
-        end
-        return nil
-    end
-
-    local FRUIT_RANK = {
-        ["Rocket-Rocket"] = 1, ["Spin-Spin"] = 2, ["Blade-Blade"] = 3, ["Chop-Chop"] = 3,
-        ["Spring-Spring"] = 4, ["Bomb-Bomb"] = 5, ["Smoke-Smoke"] = 6, ["Spike-Spike"] = 7,
-        ["Flame-Flame"] = 8, ["Falcon-Falcon"] = 9, ["Ice-Ice"] = 10, ["Sand-Sand"] = 11,
-        ["Dark-Dark"] = 12, ["Diamond-Diamond"] = 13, ["Light-Light"] = 14, ["Ghost-Ghost"] = 15,
-        ["Rubber-Rubber"] = 16, ["Barrier-Barrier"] = 17, ["Magma-Magma"] = 18,
-    }
-    local function lowest_fruit()
-        local inv = get_inventory()
-        local best
-        for _, it in ipairs(inv) do
-            local r = FRUIT_RANK[it.Name]
-            if r and (not best or r < best.Rank) then
-                best = { Name = it.Name, ItemId = it.ItemId, Rank = r }
-            end
-        end
-        return best
-    end
-
-    Stocks = { Get = get_fruits, Text = fruit_stock_text, Inventory = get_inventory,
-               Lookup = lookup, LowestFruit = lowest_fruit }
+    Stocks = { Get = get_fruits, Text = text }
 end
 
 -- ============================================================
--- SERVER HOP
+-- HOP
 -- ============================================================
 local Hop
 do
     local attempts, hopping, cancel = 0, false, false
-
     local function stop() cancel = true; hopping = false end
 
     local function try_hop(delay)
         if hopping then return false end
-        if attempts >= CONFIG.HOP.MAX_ATTEMPTS then return false, "hop ceiling reached" end
+        if attempts >= CONFIG.HOP.MAX_ATTEMPTS then return false, "hop ceiling" end
         attempts = attempts + 1
         hopping = true; cancel = false
         task.spawn(function()
@@ -1176,53 +1020,6 @@ do
 end
 
 -- ============================================================
--- AIMBOT ASSIST (namecall rewrite)
--- ============================================================
-local Aimbot
-do
-    local target
-    local function target_pos()
-        if not CONFIG.ENABLED.aimbot_assist or not target then return nil end
-        local c = target.Character
-        if not c then return nil end
-        local hum = c:FindFirstChildOfClass("Humanoid")
-        if hum and hum.Health <= 0 then return nil end
-        local p = c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Head") or c.PrimaryPart
-        return p and p.Position or nil
-    end
-
-    local function install()
-        if not getrawmetatable or not setreadonly or not newcclosure then return end
-        local mt = getrawmetatable(game)
-        if not mt or not mt.__namecall then return end
-        local old = mt.__namecall
-        setreadonly(mt, false)
-        mt.__namecall = newcclosure(function(self, ...)
-            local method = getnamecallmethod()
-            local args = { ... }
-            if not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
-                local pos = target_pos()
-                if pos then
-                    for i = 1, math.min(6, #args) do
-                        local a = args[i]
-                        if typeof(a) == "Vector3" then
-                            args[i] = pos; return old(self, unpack(args))
-                        elseif typeof(a) == "CFrame" then
-                            args[i] = CFrame.new(a.Position, pos); return old(self, unpack(args))
-                        end
-                    end
-                end
-            end
-            return old(self, ...)
-        end)
-        setreadonly(mt, true)
-    end
-
-    Aimbot = { SetTarget = function(p) target = p end, Install = install }
-end
-if CONFIG.ENABLED.aimbot_assist then pcall(Aimbot.Install) end
-
--- ============================================================
 -- MASTER LOOP
 -- ============================================================
 local MASTER = { running = true, iters = 0 }
@@ -1232,7 +1029,7 @@ local function master_tick()
     MASTER.iters = MASTER.iters + 1
     if MASTER.iters > CONFIG.FARM.MAX_LOOP_ITERS then MASTER.running = false; return end
 
-    if CONFIG.COMBAT.AUTO_HAKI and Character and Beli then
+    if CONFIG.ENABLED.auto_haki and Character and Beli then
         if not Character:HasTag("Buso") and Beli.Value >= 25000 then
             fire_comm("BuyHaki", "Buso")
         elseif Character:HasTag("Buso") and not Character:FindFirstChild("HasBuso") then
@@ -1252,14 +1049,6 @@ local function master_tick()
     end
 
     if CONFIG.ENABLED.fast_attack and CONFIG.COMBAT.FAST_ATTACK then
-        if CONFIG.COMBAT.AUTO_WEAPON and Character and not Character:FindFirstChildOfClass("Tool") and LocalPlayer.Backpack then
-            for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                if t:IsA("Tool") and t.ToolTip == CONFIG.COMBAT.AUTO_WEAPON then
-                    if Humanoid then Humanoid:EquipTool(t) end
-                    break
-                end
-            end
-        end
         FastAttack.Attack(CONFIG.FARM.ATTACK_RANGE)
     end
 
@@ -1287,31 +1076,229 @@ local function loop()
 end
 
 -- ============================================================
--- MENU
+-- GUI MENU (draggable, toggles, buttons)
 -- ============================================================
-local Menu
+local GUI
 do
-    local function toggle(key)
-        if CONFIG.ENABLED[key] ~= nil then
-            CONFIG.ENABLED[key] = not CONFIG.ENABLED[key]
-            return CONFIG.ENABLED[key]
+    local parent = nil
+    if gethui then
+        local ok, h = pcall(gethui)
+        if ok and h then parent = h end
+    end
+    if not parent then
+        parent = LocalPlayer:WaitForChild("PlayerGui", 10)
+    end
+
+    local screen = Instance.new("ScreenGui")
+    screen.Name = "punbii_menu"
+    screen.ResetOnSpawn = false
+    screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screen.Parent = parent
+
+    local frame = Instance.new("Frame")
+    frame.Name = "main"
+    frame.Size = UDim2.new(0, 240, 0, 360)
+    frame.Position = UDim2.new(0, 40, 0, 120)
+    frame.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = screen
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = frame
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -60, 0, 32)
+    title.Position = UDim2.new(0, 12, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "punbii"
+    title.TextColor3 = Color3.fromRGB(255, 200, 0)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = frame
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 24, 0, 24)
+    close.Position = UDim2.new(1, -32, 0, 4)
+    close.BackgroundColor3 = Color3.fromRGB(50, 50, 58)
+    close.BorderSizePixel = 0
+    close.Text = "X"
+    close.TextColor3 = Color3.fromRGB(230, 230, 230)
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 12
+    close.Parent = frame
+    local close_c = Instance.new("UICorner")
+    close_c.CornerRadius = UDim.new(0, 6)
+    close_c.Parent = close
+    close.MouseButton1Click:Connect(function()
+        screen.Enabled = false
+    end)
+
+    local toggle_btn = Instance.new("TextButton")
+    toggle_btn.Size = UDim2.new(0, 40, 0, 24)
+    toggle_btn.Position = UDim2.new(0, 40, 0, 40)
+    toggle_btn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    toggle_btn.BorderSizePixel = 0
+    toggle_btn.Text = "show"
+    toggle_btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+    toggle_btn.Font = Enum.Font.Gotham
+    toggle_btn.TextSize = 12
+    toggle_btn.Parent = screen
+    local tb_c = Instance.new("UICorner")
+    tb_c.CornerRadius = UDim.new(0, 6)
+    tb_c.Parent = toggle_btn
+    toggle_btn.MouseButton1Click:Connect(function()
+        screen.Enabled = not screen.Enabled
+        screen.Enabled = true
+        frame.Visible = not frame.Visible
+    end)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -44)
+    scroll.Position = UDim2.new(0, 8, 0, 36)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.ScrollBarThickness = 4
+    scroll.Parent = frame
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+
+    local function add_toggle(label, key)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -8, 0, 32)
+        row.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+        row.BorderSizePixel = 0
+        row.Text = ""
+        row.AutoButtonColor = true
+        row.Parent = scroll
+        local rc = Instance.new("UICorner")
+        rc.CornerRadius = UDim.new(0, 6)
+        rc.Parent = row
+
+        local name = Instance.new("TextLabel")
+        name.Size = UDim2.new(1, -56, 1, 0)
+        name.Position = UDim2.new(0, 10, 0, 0)
+        name.BackgroundTransparency = 1
+        name.Text = label
+        name.TextColor3 = Color3.fromRGB(220, 220, 220)
+        name.Font = Enum.Font.Gotham
+        name.TextSize = 13
+        name.TextXAlignment = Enum.TextXAlignment.Left
+        name.Parent = row
+
+        local ind = Instance.new("Frame")
+        ind.Size = UDim2.new(0, 34, 0, 18)
+        ind.Position = UDim2.new(1, -44, 0, 7)
+        ind.BackgroundColor3 = CONFIG.ENABLED[key] and Color3.fromRGB(0, 170, 90) or Color3.fromRGB(70, 70, 80)
+        ind.BorderSizePixel = 0
+        ind.Parent = row
+        local ic = Instance.new("UICorner")
+        ic.CornerRadius = UDim.new(1, 0)
+        ic.Parent = ind
+
+        local knob = Instance.new("Frame")
+        knob.Size = UDim2.new(0, 14, 0, 14)
+        knob.Position = CONFIG.ENABLED[key] and UDim2.new(1, -16, 0, 2) or UDim2.new(0, 2, 0, 2)
+        knob.BackgroundColor3 = Color3.fromRGB(240, 240, 240)
+        knob.BorderSizePixel = 0
+        knob.Parent = ind
+        local kc = Instance.new("UICorner")
+        kc.CornerRadius = UDim.new(1, 0)
+        kc.Parent = knob
+
+        local function refresh()
+            local on = CONFIG.ENABLED[key] == true
+            ind.BackgroundColor3 = on and Color3.fromRGB(0, 170, 90) or Color3.fromRGB(70, 70, 80)
+            knob.Position = on and UDim2.new(1, -16, 0, 2) or UDim2.new(0, 2, 0, 2)
         end
-        return nil
+
+        row.MouseButton1Click:Connect(function()
+            CONFIG.ENABLED[key] = not CONFIG.ENABLED[key]
+            refresh()
+        end)
+        return row, refresh
     end
-    local function list()
-        local out = {}
-        for k, v in pairs(CONFIG.ENABLED) do out[#out+1] = ("%s=%s"):format(k, tostring(v)) end
-        table.sort(out)
-        return table.concat(out, "\n")
+
+    local function add_button(label, callback)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, -8, 0, 32)
+        b.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+        b.BorderSizePixel = 0
+        b.Text = label
+        b.TextColor3 = Color3.fromRGB(230, 230, 230)
+        b.Font = Enum.Font.Gotham
+        b.TextSize = 13
+        b.Parent = scroll
+        local bc = Instance.new("UICorner")
+        bc.CornerRadius = UDim.new(0, 6)
+        bc.Parent = b
+        b.MouseButton1Click:Connect(function()
+            pcall(callback)
+        end)
+        return b
     end
-    Menu = { Toggle = toggle, List = list }
+
+    local labels = {
+        { "Auto Farm",       "auto_farm" },
+        { "Auto Quest",      "auto_quest" },
+        { "Fast Attack",     "fast_attack" },
+        { "Bring Monster",   "bring_monster" },
+        { "Auto Haki",       "auto_haki" },
+        { "Fruit Finder",    "fruit_finder" },
+        { "Fruit Teleport",  "fruit_teleport" },
+        { "ESP",             "esp" },
+        { "Server Hop",      "server_hop" },
+        { "Auto Sell",       "auto_sell" },
+    }
+    local refs = {}
+    for _, l in ipairs(labels) do
+        local _, refresh = add_toggle(l[1], l[2])
+        refs[l[2]] = refresh
+    end
+
+    add_button("Fruit Stock", function()
+        local s = Stocks.Text()
+        print("[punbii] stock:\n" .. s)
+    end)
+    add_button("Stop Everything", function()
+        for k in pairs(CONFIG.ENABLED) do CONFIG.ENABLED[k] = false end
+        for _, r in pairs(refs) do r() end
+        Travel.Stop()
+        Hop.Stop()
+        FruitFinder.ClearESP()
+    end)
+    add_button("Rejoin Server", function()
+        Hop.Rejoin()
+    end)
+
+    scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 16)
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 16)
+    end)
+
+    GUI = { Screen = screen, Frame = frame, Refresh = function()
+        for _, r in pairs(refs) do r() end
+    end }
 end
 
+-- ============================================================
+-- SHUTDOWN & PUBLIC
+-- ============================================================
 local function shutdown()
     MASTER.running = false
     Travel.Stop()
     Hop.Stop()
     FruitFinder.ClearESP()
+    pcall(function()
+        if GUI and GUI.Screen then GUI.Screen:Destroy() end
+    end)
 end
 
 _G.punbii = {
@@ -1323,8 +1310,7 @@ _G.punbii = {
     Stocks       = Stocks,
     Hop          = Hop,
     FruitFinder  = FruitFinder,
-    Aimbot       = Aimbot,
-    Menu         = Menu,
+    GUI          = GUI,
     Shutdown     = shutdown,
 }
 
